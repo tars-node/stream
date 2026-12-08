@@ -40,6 +40,10 @@ var TextDecoderImpl = typeof TextDecoder !== "undefined" ? TextDecoder : null;
 var textEncoder = TextEncoderImpl ? new TextEncoderImpl() : null;
 var textDecoder = TextDecoderImpl ? new TextDecoderImpl("utf-8") : null;
 
+function createDictionary() {
+    return Object.create(null);
+}
+
 function isArrayBuffer(value) {
     return typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer;
 }
@@ -285,8 +289,8 @@ var MultiMap = function(kproto, vproto, bKey, bValue) {
     this._vproto    = vproto;
     this._bKey = bKey || 0;
     this._bValue = bValue || 0;
-    this.keys       = new Object();
-    this.value      = new Object();
+    this.keys       = createDictionary();
+    this.value      = createDictionary();
     this._size      = 0;
     this._classname = "map<" + kproto._classname + "," + vproto._classname + ">";
 };
@@ -295,18 +299,30 @@ MultiMap.prototype._write  = function(os, tag, val, bRaw)   { return os.writeMap
 MultiMap.prototype._read   = function(is, tag, def, bRaw)   { return is.readMap(tag, true, def, bRaw);      };
 MultiMap.prototype.put     = function(key, value)     { this.insert(key, value);                };
 MultiMap.prototype.set     = function(key, value)     { this.insert(key, value);                };
+MultiMap.prototype._findKey = function(key) {
+    var generatedKey = key._genKey();
+    if (Object.prototype.hasOwnProperty.call(this.keys, generatedKey)) {
+        return generatedKey;
+    }
+
+    var keys = Object.keys(this.keys);
+    for (var i = 0; i < keys.length; i++) {
+        if (key._equal(this.keys[keys[i]])) return keys[i];
+    }
+    return undefined;
+};
 MultiMap.prototype.remove  = function(key)            {
-    var keyName = key._genKey();
-    if (Object.prototype.hasOwnProperty.call(this.keys, keyName)) {
+    var keyName = this._findKey(key);
+    if (keyName !== undefined) {
         delete this.keys[keyName];
         delete this.value[keyName];
         this._size -= 1;
     }
 };
 MultiMap.prototype.size    = function()               { return this._size;};
-MultiMap.prototype.has     = function(key)            { return Object.prototype.hasOwnProperty.call(this.keys, key._genKey()); };
+MultiMap.prototype.has     = function(key)            { return this._findKey(key) !== undefined; };
 MultiMap.prototype.insert  = function(key, value)     {
-    var keys = Object.keys(this.keys || {});
+    var keys = Object.keys(this.keys);
     for(var i = 0; i < keys.length; i++)
     {
         var anItem = keys[i];
@@ -322,22 +338,16 @@ MultiMap.prototype.insert  = function(key, value)     {
 };
 
 MultiMap.prototype.get = function(key) {
-    var keys = Object.keys(this.keys || {});
-    for(var i = 0; i < keys.length; i++)
-    {
-        var anItem = keys[i];
-        if (key._equal(this.keys[anItem])) {
-            return this.value[anItem];
-        }
-    }
+    var keyName = this._findKey(key);
+    if (keyName !== undefined) return this.value[keyName];
     return undefined;
 };
 
 MultiMap.prototype.clear   = function() {
     delete this.keys;
     delete this.value;
-    this.keys  = new Object();
-    this.value = new Object();
+    this.keys  = createDictionary();
+    this.value = createDictionary();
     this._size = 0;
 }
 
@@ -364,7 +374,7 @@ var HeroMap = function (kproto, vproto, bKey, bValue) {
     this._vproto    = vproto;
     this._bKey = bKey || 0;
     this._bValue = bValue || 0;
-    this.value      = new Object();
+    this.value      = createDictionary();
     this._size      = 0;
     this._classname = "map<" + kproto._classname + "," + vproto._classname + ">";
 }
@@ -389,7 +399,7 @@ HeroMap.prototype.insert  = function(key, value)     {
     this.value[key] = value;
 }
 HeroMap.prototype.get     = function(key)            { return this.value[key];                             }
-HeroMap.prototype.clear   = function()               { delete this.value; this.value = new Object(); this._size = 0; }
+HeroMap.prototype.clear   = function()               { delete this.value; this.value = createDictionary(); this._size = 0; }
 HeroMap.prototype.forEach = function(callback, bKey)       {
     var keys = Object.keys(this.value || {});
     for(var i = 0; i < keys.length; i++)
@@ -781,6 +791,7 @@ Tars.BinBuffer.prototype.readBinBuffer = function (byteLength, bReuse) {
         temp._capacity  = byteLength;
         temp._position  = 0;
         temp._syncView();
+        this._position += byteLength;
 
         return temp;
     }

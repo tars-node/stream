@@ -1,3 +1,4 @@
+var assert = require("assert");
 var Tars    = require("../../tars.js");
 
 var m = new Tars.Map(Tars.String, Tars.String);
@@ -57,6 +58,21 @@ describe('test map attrbuite', function() {
 
         map.remove("key");
         map.size().should.equal(0);
+    });
+
+    it("supports object-prototype key names", function() {
+        var map = new Tars.Map(Tars.String, Tars.String);
+        map.set("__proto__", "proto value");
+        map.set("constructor", "constructor value");
+
+        assert.strictEqual(map.size(), 2);
+        assert.strictEqual(map.has("__proto__"), true);
+        assert.strictEqual(map.get("__proto__"), "proto value");
+        assert.strictEqual(map.get("constructor"), "constructor value");
+
+        map.remove("__proto__");
+        assert.strictEqual(map.size(), 1);
+        assert.strictEqual(map.has("__proto__"), false);
     });
 
     it("#test for map.remove", function(){

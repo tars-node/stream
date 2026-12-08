@@ -85,4 +85,27 @@ describe("portable BinBuffer", function () {
         var reused = source.readBinBuffer(2, true);
         assert.deepStrictEqual(bytes(reused.toUint8Array()), [10, 20]);
     });
+
+    it("advances the source position when reusing a binary view", function () {
+        var source = new Tars.BinBuffer(new Uint8Array([10, 20, 30, 42]));
+        var reused = source.readBinBuffer(3, true);
+
+        assert.deepStrictEqual(bytes(reused.toUint8Array()), [10, 20, 30]);
+        assert.strictEqual(source.position, 3);
+        assert.strictEqual(source.readUInt8(), 42);
+    });
+
+    it("keeps safe output copies isolated from unsafe views", function () {
+        var output = new Tars.TarsOutputStream();
+        output.writeString(0, "abc");
+
+        var buffer = output.getBinBuffer();
+        var safe = buffer.toNodeBuffer();
+        var expected = bytes(safe);
+        var unsafe = buffer.toNodeBufferUnSafe();
+        buffer._buffer[0] = 9;
+
+        assert.deepStrictEqual(bytes(safe), expected);
+        assert.strictEqual(unsafe[0], 9);
+    });
 });
