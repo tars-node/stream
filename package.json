@@ -1,6 +1,6 @@
 {
   "name": "@tars/stream",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "main": "tars.js",
   "browser": "tars.js",
   "types": "tars-stream.d.ts",

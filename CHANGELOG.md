@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.1.2] - 2026-12-08
+
+### Fixed
+
+- Advance the source cursor when reading a reused binary buffer view.
+- Make map storage safe for keys such as `__proto__` and `constructor`.
+- Keep structural-key map `get`, `has`, and `remove` operations consistent.
+
+### Tests
+
+- Add regression coverage for binary-buffer views, map edge cases, and TUP buffer lifecycle.
+
 ## [2.1.1] - 2026-12-08
 
 ### Changed
