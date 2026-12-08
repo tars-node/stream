@@ -35,6 +35,11 @@ if (typeof BigInt !== "function" && typeof require === "function") {
     Big = require('big.js');
 }
 
+var TextEncoderImpl = typeof TextEncoder !== "undefined" ? TextEncoder : null;
+var TextDecoderImpl = typeof TextDecoder !== "undefined" ? TextDecoder : null;
+var textEncoder = TextEncoderImpl ? new TextEncoderImpl() : null;
+var textDecoder = TextDecoderImpl ? new TextDecoderImpl("utf-8") : null;
+
 function isArrayBuffer(value) {
     return typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer;
 }
@@ -56,8 +61,8 @@ function copyBytes(value) {
 }
 
 function encodeUtf8(value) {
-    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(value);
-    if (NativeBuffer) return new Uint8Array(NativeBuffer.from(value, "utf8"));
+    if (NativeBuffer) return NativeBuffer.from(value, "utf8");
+    if (textEncoder) return textEncoder.encode(value);
 
     var encoded = unescape(encodeURIComponent(value));
     var result = new Uint8Array(encoded.length);
@@ -67,8 +72,8 @@ function encodeUtf8(value) {
 
 function decodeUtf8(value) {
     var bytes = toUint8Array(value);
-    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
     if (NativeBuffer) return NativeBuffer.from(bytes).toString("utf8");
+    if (textDecoder) return textDecoder.decode(bytes);
 
     var binary = "";
     for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
@@ -77,10 +82,6 @@ function decodeUtf8(value) {
     } catch (e) {
         return binary;
     }
-}
-
-function byteLengthOf(value) {
-    return encodeUtf8(value).length;
 }
 
 function makeRawBytes(value) {
@@ -286,6 +287,7 @@ var MultiMap = function(kproto, vproto, bKey, bValue) {
     this._bValue = bValue || 0;
     this.keys       = new Object();
     this.value      = new Object();
+    this._size      = 0;
     this._classname = "map<" + kproto._classname + "," + vproto._classname + ">";
 };
 
@@ -293,9 +295,16 @@ MultiMap.prototype._write  = function(os, tag, val, bRaw)   { return os.writeMap
 MultiMap.prototype._read   = function(is, tag, def, bRaw)   { return is.readMap(tag, true, def, bRaw);      };
 MultiMap.prototype.put     = function(key, value)     { this.insert(key, value);                };
 MultiMap.prototype.set     = function(key, value)     { this.insert(key, value);                };
-MultiMap.prototype.remove  = function(key)            { delete this.keys[key._genKey()]; delete this.value[key._genKey()]; };
-MultiMap.prototype.size    = function()               { return Object.keys(this.keys || {}).length;};
-MultiMap.prototype.has     = function(key)            { return this.keys.hasOwnProperty(key._genKey()); };
+MultiMap.prototype.remove  = function(key)            {
+    var keyName = key._genKey();
+    if (Object.prototype.hasOwnProperty.call(this.keys, keyName)) {
+        delete this.keys[keyName];
+        delete this.value[keyName];
+        this._size -= 1;
+    }
+};
+MultiMap.prototype.size    = function()               { return this._size;};
+MultiMap.prototype.has     = function(key)            { return Object.prototype.hasOwnProperty.call(this.keys, key._genKey()); };
 MultiMap.prototype.insert  = function(key, value)     {
     var keys = Object.keys(this.keys || {});
     for(var i = 0; i < keys.length; i++)
@@ -309,6 +318,7 @@ MultiMap.prototype.insert  = function(key, value)     {
 
     this.keys[key._genKey()]  = key;
     this.value[key._genKey()] = value;
+    this._size += 1;
 };
 
 MultiMap.prototype.get = function(key) {
@@ -328,6 +338,7 @@ MultiMap.prototype.clear   = function() {
     delete this.value;
     this.keys  = new Object();
     this.value = new Object();
+    this._size = 0;
 }
 
 MultiMap.prototype.forEach = function(callback) {
@@ -354,6 +365,7 @@ var HeroMap = function (kproto, vproto, bKey, bValue) {
     this._bKey = bKey || 0;
     this._bValue = bValue || 0;
     this.value      = new Object();
+    this._size      = 0;
     this._classname = "map<" + kproto._classname + "," + vproto._classname + ">";
 }
 
@@ -362,12 +374,22 @@ HeroMap.prototype._read   = function(is, tag, def)   { return is.readMap(tag, tr
 HeroMap.prototype.new     = function()               { return new HeroMap(this._kproto, this._vproto);     }
 HeroMap.prototype.put     = function(key, value)     { this.insert(key, value);                            }
 HeroMap.prototype.set     = function(key, value)     { this.insert(key, value);                            }
-HeroMap.prototype.remove  = function(key)            { delete this.value[key];                             }
-HeroMap.prototype.size    = function()               { return Object.keys(this.value || {}).length;        }
-HeroMap.prototype.has     = function(key)            { return this.value.hasOwnProperty(key);              }
-HeroMap.prototype.insert  = function(key, value)     { this.value[key] = value;                            }
+HeroMap.prototype.remove  = function(key)            {
+    if (Object.prototype.hasOwnProperty.call(this.value, key)) {
+        delete this.value[key];
+        this._size -= 1;
+    }
+}
+HeroMap.prototype.size    = function()               { return this._size;                                  }
+HeroMap.prototype.has     = function(key)            { return Object.prototype.hasOwnProperty.call(this.value, key); }
+HeroMap.prototype.insert  = function(key, value)     {
+    if (!Object.prototype.hasOwnProperty.call(this.value, key)) {
+        this._size += 1;
+    }
+    this.value[key] = value;
+}
 HeroMap.prototype.get     = function(key)            { return this.value[key];                             }
-HeroMap.prototype.clear   = function()               { delete this.value; this.value = new Object();       }
+HeroMap.prototype.clear   = function()               { delete this.value; this.value = new Object(); this._size = 0; }
 HeroMap.prototype.forEach = function(callback, bKey)       {
     var keys = Object.keys(this.value || {});
     for(var i = 0; i < keys.length; i++)
@@ -926,7 +948,8 @@ Tars.TarsOutputStream.prototype.writeString = function (tag, value, bRaw) {
         return ;
     }
 
-    var byteLength = byteLengthOf(value);
+    var encoded = encodeUtf8(value);
+    var byteLength = encoded.length;
     if (byteLength > 255) {
         this._writeTo(tag, Tars.DataHelp.EN_STRING4);
         this._binBuffer.writeUInt32(byteLength);
@@ -935,7 +958,7 @@ Tars.TarsOutputStream.prototype.writeString = function (tag, value, bRaw) {
         this._binBuffer.writeUInt8(byteLength);
     }
 
-    this._binBuffer.writeString(value, byteLength);
+    this._binBuffer.writeString(encoded, byteLength, true);
 }
 
 Tars.TarsOutputStream.prototype.writeBytes = function (tag, value) {
@@ -1261,8 +1284,9 @@ Tars.TarsInputStream.prototype.readList = function(tag, require, TYPE_T, bRaw) {
     var bValue = TYPE_T._bValue || bRaw;
 
     var TEMP = new Tars.List(TYPE_T._proto);
+    TEMP.value = new Array(size);
     for (var i = 0; i < size; ++i) {
-        TEMP.value.push(TEMP._proto._read(this, 0, TEMP._proto, bValue));
+        TEMP.value[i] = TEMP._proto._read(this, 0, TEMP._proto, bValue);
     }
     return TEMP;
 }
@@ -1346,10 +1370,10 @@ Tars.UniAttribute.prototype._setkey = function(name, value, TYPE_T, FUNC, bValue
     FUNC.call(this._buff, 0, value, bValue);
 
     if (this._iver == Tars.UniAttribute.TUP_SIMPLE) {
-        this._data.set(name, new Tars.BinBuffer(this._buff.getBinBuffer().toNodeBuffer()));
+        this._data.set(name, new Tars.BinBuffer(this._buff.getBinBuffer().toNodeBufferUnSafe()));
     } else {
         var temp = new Tars.Map(Tars.String, Tars.BinBuffer);
-        temp.set(TYPE_T._classname, new Tars.BinBuffer(this._buff.getBinBuffer().toNodeBuffer()));
+        temp.set(TYPE_T._classname, new Tars.BinBuffer(this._buff.getBinBuffer().toNodeBufferUnSafe()));
         this._mmap.set(name, temp);
     }
 };

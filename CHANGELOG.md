@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.1] - 2026-12-08
+
+### Changed
+
+- Avoid duplicate UTF-8 encoding for strings and reuse text codec instances.
+- Reduce map size enumeration, list decode allocations, and TUP buffer copies.
+- Add regression coverage for the stream performance optimizations.
+
 ## [2.1.0] - 2026-12-08
 
 ### Added

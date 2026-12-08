@@ -54,6 +54,26 @@ describe("portable BinBuffer", function () {
         assert.deepStrictEqual(bytes(output.readString(4, true)), [0, 127, 128, 255]);
     });
 
+    it("encodes each output string only once", function () {
+        var originalFrom = Buffer.from;
+        var stringConversions = 0;
+        Buffer.from = function (value, encoding) {
+            if (typeof value === "string" && encoding === "utf8") {
+                stringConversions += 1;
+            }
+            return originalFrom.apply(Buffer, arguments);
+        };
+
+        try {
+            var output = new Tars.TarsOutputStream();
+            output.writeString(0, "single conversion");
+        } finally {
+            Buffer.from = originalFrom;
+        }
+
+        assert.strictEqual(stringConversions, 1);
+    });
+
     it("supports copy and reuse modes for nested binary buffers", function () {
         var source = new Tars.BinBuffer(new Uint8Array([10, 20, 30]));
         var copy = new Tars.BinBuffer(new Uint8Array([0, 1, 2, 3]));

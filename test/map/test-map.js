@@ -46,6 +46,19 @@ describe('test map attrbuite', function() {
         (m.get("a3")).should.equal("value3");
     });
 
+    it("keeps size stable when replacing and removing keys", function() {
+        var map = new Tars.Map(Tars.String, Tars.String);
+        map.set("key", "first");
+        map.set("key", "second");
+        map.remove("missing");
+
+        map.size().should.equal(1);
+        map.get("key").should.equal("second");
+
+        map.remove("key");
+        map.size().should.equal(0);
+    });
+
     it("#test for map.remove", function(){
         m.remove("a2");
 
