@@ -5,6 +5,30 @@
 # 01 - stream模块基本介绍和使用方法
 stream模块用作Tars(tars/TUP)基础协议编解码库，使用该模块可以基于tars协议描述格式对数据流进行编解码，并能够与目前使用tars协议的TARS服务端以及终端进行无障碍通信。
 
+## 浏览器环境
+
+`@tars/stream` 的协议字节格式同时兼容 Node.js 和浏览器。浏览器环境不需要提供 Node.js 的 `Buffer`、`assert` 或 `util` polyfill，内部二进制存储使用 `Uint8Array` 和 `DataView`。
+
+跨运行时的代码请使用 `toUint8Array()` 或 `toArrayBuffer()`：
+
+```javascript
+var Tars = require("@tars/stream");
+
+var os = new Tars.TarsOutputStream();
+os.writeInt32(0, 42);
+
+// 可直接作为 fetch body 或 WebSocket 二进制数据发送
+var bytes = os.getBinBuffer().toUint8Array();
+
+// 浏览器收到 ArrayBuffer 后可以直接解码
+var input = new Tars.TarsInputStream(
+    new Tars.BinBuffer(arrayBuffer)
+);
+var value = input.readInt32(0, true);
+```
+
+Node.js 兼容接口 `toNodeBuffer()`、`toNodeBufferUnSafe()` 和 `writeNodeBuffer()` 仍然保留。浏览器中的 raw 字节接口返回 `Uint8Array`，Node.js 中继续返回 `Buffer`。
+
 tars编解码模块工作流方式一般有如下三种：
 
 ### 第一种，以tars文件作为调用方和服务方的通信桥梁（双方约定最终协议以tars文件为准）。

@@ -1,7 +1,8 @@
 {
   "name": "@tars/stream",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "main": "tars.js",
+  "browser": "tars.js",
   "types": "tars-stream.d.ts",
   "typesVersions": {
     ">=3.2": {
@@ -31,7 +32,9 @@
     "url": "https://github.com/tars-node/stream.git"
   },
   "scripts": {
-    "test": "istanbul cover node_modules/mocha/bin/_mocha -- -R spec --recursive"
+    "test": "istanbul cover node_modules/mocha/bin/_mocha -- -R spec --recursive",
+    "test:node": "mocha -R spec --recursive test",
+    "test:browser": "mocha -R spec test/browser/test-browser-runtime.js"
   },
   "devDependencies": {
     "mocha": "latest",

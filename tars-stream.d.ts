@@ -55,6 +55,7 @@ export enum DataHelp {
 export type ConstructorOf<T> = new (...args: any[]) => T
 export type Falsy = 0 | false
 export type Truthy = 1 | true
+export type BinaryInput = Buffer | Uint8Array | ArrayBuffer
 
 export const Boolean: ConstructorOf<boolean>
 export const Int8: ConstructorOf<number>
@@ -159,14 +160,14 @@ export const Map: {
 }
 
 export class BinBuffer implements TarsClass<Buffer> {
-  constructor (buffer?: Buffer)
+  constructor (buffer?: BinaryInput)
 
   readonly length: number
   readonly capacity: number
   position: number
 
   static new (): BinBuffer
-  static from (data: string): BinBuffer
+  static from (data: string | BinaryInput): BinBuffer
 
   reset (): void
   replace (srcBuffer: Buffer, offset: number, byteLength: number): void
@@ -183,9 +184,9 @@ export class BinBuffer implements TarsClass<Buffer> {
   writeFloat (value: number): void
   writeDouble (value: number): void
   writeString (value: string, byteLength?: number, bRaw?: Falsy): void
-  writeString (value: Buffer, byteLength: number | undefined, bRaw: Truthy): void
+  writeString (value: Buffer | Uint8Array, byteLength: number | undefined, bRaw: Truthy): void
   writeBinBuffer (srcBinBuffer: BinBuffer): void
-  writeNodeBuffer (srcBuffer: Buffer, offset?: number, byteLength?: number): void
+  writeNodeBuffer (srcBuffer: BinaryInput, offset?: number, byteLength?: number): void
 
   readInt8 (): number
   readInt16 (): number
@@ -204,6 +205,8 @@ export class BinBuffer implements TarsClass<Buffer> {
 
   toNodeBuffer (): Buffer
   toNodeBufferUnSafe (): Buffer
+  toUint8Array (): Uint8Array
+  toArrayBuffer (): ArrayBuffer
   toObject (): Buffer
 }
 

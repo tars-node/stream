@@ -1,9 +1,92 @@
-var assert = require("assert");
-var util   = require("util");
-var Tars    = module.exports = {};
+var Tars = {};
+var NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+
+if (typeof module === "object" && module.exports) {
+    module.exports = Tars;
+}
+
+var assert = function (condition, message) {
+    if (!condition) throw new Error(message);
+};
+
+var util = {
+    inherits: function (ctor, superCtor) {
+        ctor.super_ = superCtor;
+        ctor.prototype = Object.create(superCtor.prototype, {
+            constructor: { value: ctor, enumerable: false, writable: true, configurable: true }
+        });
+    },
+    deprecate: function (fn, message) {
+        var warned = false;
+        return function () {
+            if (!warned && typeof console !== "undefined" && console.warn) {
+                warned = true;
+                console.warn(message);
+            }
+            return fn.apply(this, arguments);
+        };
+    }
+};
+
 var BIT32 = 4294967296;
 var BIT31 = BIT32 / 2;
-var Big = typeof Buffer.prototype.writeBigInt64BE === "function" ? null : require('big.js');
+var Big = null;
+if (typeof BigInt !== "function" && typeof require === "function") {
+    Big = require('big.js');
+}
+
+function isArrayBuffer(value) {
+    return typeof ArrayBuffer !== "undefined" && value instanceof ArrayBuffer;
+}
+
+function toUint8Array(value) {
+    if (value instanceof Uint8Array) return value;
+    if (isArrayBuffer(value)) return new Uint8Array(value);
+    if (value && value.buffer && value.byteLength !== undefined) {
+        return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength);
+    }
+    throw new TypeError("expected ArrayBuffer or Uint8Array");
+}
+
+function copyBytes(value) {
+    var source = toUint8Array(value);
+    var result = new Uint8Array(source.length);
+    result.set(source);
+    return result;
+}
+
+function encodeUtf8(value) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(value);
+    if (NativeBuffer) return new Uint8Array(NativeBuffer.from(value, "utf8"));
+
+    var encoded = unescape(encodeURIComponent(value));
+    var result = new Uint8Array(encoded.length);
+    for (var i = 0; i < encoded.length; i++) result[i] = encoded.charCodeAt(i);
+    return result;
+}
+
+function decodeUtf8(value) {
+    var bytes = toUint8Array(value);
+    if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8").decode(bytes);
+    if (NativeBuffer) return NativeBuffer.from(bytes).toString("utf8");
+
+    var binary = "";
+    for (var i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    try {
+        return decodeURIComponent(escape(binary));
+    } catch (e) {
+        return binary;
+    }
+}
+
+function byteLengthOf(value) {
+    return encodeUtf8(value).length;
+}
+
+function makeRawBytes(value) {
+    var bytes = copyBytes(value);
+    return NativeBuffer ? NativeBuffer.from(bytes) : bytes;
+}
 
 /**
  * 异常类
@@ -350,29 +433,18 @@ Tars.Map = function(kproto, vproto, bKey, bValue) {
 }
 
 /**
- * 适用于NodeJS支持的Buffer的实现类
+ * Cross-runtime binary buffer.
+ *
+ * The wire format is independent from Node.js Buffer. Internally we use
+ * Uint8Array/DataView and only create a Node Buffer at the compatibility API.
  */
-var createNodeBuffer = (function () {
-    if ('allocUnsafe' in Buffer) {
-        return function (data) {
-            return Buffer.allocUnsafe(data);
-        }
-    } else {
-        return function (data) {
-            return new Buffer(data);
-        }
-    }
-}());
-
 Tars.BinBuffer = function (buffer) {
-    if(!buffer)
-    {
-        buffer = createNodeBuffer(0);
-    }
-    this._buffer    = (buffer != undefined && buffer instanceof Buffer)?buffer:null;
-    this._length    = (buffer != undefined && buffer instanceof Buffer)?buffer.length:0;
-    this._capacity  = this._length;
+    var bytes = buffer === undefined || buffer === null ? new Uint8Array(0) : copyBytes(buffer);
+    this._buffer    = bytes;
+    this._length    = bytes.length;
+    this._capacity  = bytes.length;
     this._position  = 0;
+    this._view      = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 Tars.BinBuffer._classname = "list<char>";
 
@@ -395,7 +467,11 @@ Tars.BinBuffer.new = function () {
 
 Tars.BinBuffer.from = function (data) {
     var binBuffer = new Tars.BinBuffer();
-    binBuffer.writeString(data);
+    if (typeof data === "string") {
+        binBuffer.writeString(data);
+    } else {
+        binBuffer.writeNodeBuffer(data);
+    }
     return binBuffer;
 }
 
@@ -404,82 +480,95 @@ Tars.BinBuffer.prototype.reset = function () {
     this._position  = 0;
 }
 
+Tars.BinBuffer.prototype._syncView = function () {
+    this._view = new DataView(this._buffer.buffer, this._buffer.byteOffset, this._buffer.byteLength);
+}
+
 Tars.BinBuffer.prototype._allocate = function (byteLength) {
-    if (this._capacity > this._position + byteLength) {
+    if (this._capacity >= this._position + byteLength) {
         return ;
     }
 
     this._capacity = Math.max(512, (this._position + byteLength) * 2);
-    var temp = createNodeBuffer(this._capacity);
+    var temp = new Uint8Array(this._capacity);
     if (this._buffer != null) {
-        this._buffer.copy(temp, 0, 0, this._position);
-        this._buffer = undefined;
+        temp.set(this._buffer.subarray(0, this._length));
     }
 
     this._buffer = temp;
+    this._syncView();
 }
 
 Tars.BinBuffer.prototype.replace = function (srcBuffer, offset, byteLength) {
-    srcBuffer.copy(this._buffer, 0, offset, offset + byteLength);
+    var source = toUint8Array(srcBuffer);
+    this._buffer.set(source.subarray(offset, offset + byteLength), 0);
 }
 
 Tars.BinBuffer.prototype.writeInt8 = function (value) {
     value = +value;
     this._allocate(1);
-    this._buffer.writeInt8(value, this._position);
+    this._view.setInt8(this._position, value);
     this._position += 1;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeUInt8 = function (value) {
     value = +value;
     this._allocate(1);
-    this._buffer.writeUInt8(value, this._position);
+    this._view.setUint8(this._position, value);
     this._position += 1;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeInt16 = function (value) {
     value = +value;
     this._allocate(2);
-    this._buffer.writeInt16BE(value, this._position);
+    this._view.setInt16(this._position, value, false);
     this._position += 2;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeUInt16 = function (value) {
     value = +value;
     this._allocate(2);
-    this._buffer.writeUInt16BE(value, this._position);
+    this._view.setUint16(this._position, value, false);
     this._position += 2;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeInt32 = function (value) {
     value = +value;
     this._allocate(4);
-    this._buffer.writeInt32BE(value, this._position);
+    this._view.setInt32(this._position, value, false);
     this._position += 4;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeUInt32 = function (value) {
     value = +value;
     this._allocate(4);
-    this._buffer.writeUInt32BE(value, this._position);
+    this._view.setUint32(this._position, value, false);
     this._position += 4;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeInt64  = function (value, bString) {
     this._allocate(8);
     var H4, L4, val;
-    //nodejs v12+ 直接支持bigint写入(value仍然是string表达时才支持高精度)
-    if(typeof this._buffer.writeBigInt64BE === "function"){
-        this._buffer.writeBigInt64BE(BigInt(value), this._position);
+    if(typeof BigInt === "function"){
+        if (typeof this._view.setBigInt64 === "function") {
+            this._view.setBigInt64(this._position, BigInt(value), false);
+        } else {
+            var bigValue = BigInt(value);
+            var high = Number((bigValue >> BigInt(32)) & BigInt(0xffffffff));
+            var low = Number(bigValue & BigInt(0xffffffff));
+            this._view.setUint32(this._position, high, false);
+            this._view.setUint32(this._position + 4, low, false);
+        }
     } else {
         if (bString === true || bString === 1) {
             //字符串int64写入，支持int64精度
+            if (!Big) throw new Error("BigInt or big.js is required for string int64 values");
             val = new Big(value);
             if (val.s === 1) {
                 H4 = +val.div(BIT32).round(0,0).toString();
@@ -501,98 +590,113 @@ Tars.BinBuffer.prototype.writeInt64  = function (value, bString) {
                 H4 += BIT32;
             }
         }
-        this._buffer.writeUInt32BE(H4, this._position);
-        this._buffer.writeUInt32BE(L4, this._position + 4);
+        this._view.setUint32(this._position, H4, false);
+        this._view.setUint32(this._position + 4, L4, false);
     }
     this._position += 8;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeFloat = function (value) {
     this._allocate(4);
-    this._buffer.writeFloatBE(value, this._position);
+    this._view.setFloat32(this._position, value, false);
     this._position += 4;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeDouble = function (value) {
     this._allocate(8);
-    this._buffer.writeDoubleBE(value, this._position);
+    this._view.setFloat64(this._position, value, false);
     this._position += 8;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeString = function (value, ByteLength, bRaw) {
     if (bRaw === true || bRaw === 1) {
+        var raw = toUint8Array(value);
+        ByteLength = ByteLength === undefined ? raw.length : ByteLength;
         this._allocate(ByteLength);
-        value.copy(this._buffer, this._position);
+        this._buffer.set(raw.subarray(0, ByteLength), this._position);
         this._position += ByteLength;
-        this._length = this._position;
+        this._length = Math.max(this._length, this._position);
         return ;
     }
 
-    var byteLength = ByteLength || Buffer.byteLength(value);
+    var encoded = encodeUtf8(value);
+    var byteLength = ByteLength === undefined ? encoded.length : ByteLength;
     this._allocate(byteLength);
-
-    this._buffer.write(value, this._position, byteLength, "utf8");
-
+    this._buffer.set(encoded.subarray(0, byteLength), this._position);
 
     this._position += byteLength;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeBinBuffer = function (srcBinBuffer) {
     if (srcBinBuffer._length == 0 || srcBinBuffer._buffer == null) return ;
 
     this._allocate(srcBinBuffer.length);
-    srcBinBuffer._buffer.copy(this._buffer, this._position, 0, srcBinBuffer._length);
+    this._buffer.set(srcBinBuffer._buffer.subarray(0, srcBinBuffer._length), this._position);
     this._position += srcBinBuffer._length;
-    this._length = this._position;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.writeNodeBuffer = function (srcBuffer, offset, byteLength) {
+    var source = toUint8Array(srcBuffer);
     offset      = (offset == undefined)?0:offset;
-    byteLength  = (byteLength == undefined)?srcBuffer.length:byteLength;
+    byteLength  = (byteLength == undefined)?source.length - offset:byteLength;
 
     this._allocate(byteLength);
-    srcBuffer.copy(this._buffer, this._position, offset, offset + byteLength);
-    this._length   += byteLength;
+    this._buffer.set(source.subarray(offset, offset + byteLength), this._position);
     this._position += byteLength;
+    this._length = Math.max(this._length, this._position);
 }
 
 Tars.BinBuffer.prototype.readInt8 = function () {
-    return this._buffer.readInt8(this._position++);
+    var value = this._view.getInt8(this._position);
+    this._position += 1;
+    return value;
 }
 
 Tars.BinBuffer.prototype.readInt16 = function () {
+    var value = this._view.getInt16(this._position, false);
     this._position += 2;
-    return this._buffer.readInt16BE(this._position - 2);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readInt32 = function () {
+    var value = this._view.getInt32(this._position, false);
     this._position += 4;
-    return this._buffer.readInt32BE(this._position - 4);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readUInt8 = function () {
+    var value = this._view.getUint8(this._position);
     this._position += 1;
-    return this._buffer.readUInt8(this._position - 1);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readUInt16 = function () {
+    var value = this._view.getUint16(this._position, false);
     this._position += 2;
-    return this._buffer.readUInt16BE(this._position - 2);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readUInt32 = function () {
+    var value = this._view.getUint32(this._position, false);
     this._position += 4;
-    return this._buffer.readUInt32BE(this._position - 4);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readInt64 = function(bString) {
-    //nodejs v12+ 支持bigint，性能比big.js好
-    if(typeof this._buffer.readBigInt64BE  === "function"){
-        var bigInt =  this._buffer.readBigInt64BE(this._position);
+    if(typeof BigInt === "function"){
+        var bigInt;
+        if (typeof this._view.getBigInt64 === "function") {
+            bigInt = this._view.getBigInt64(this._position, false);
+        } else {
+            var high = this._view.getInt32(this._position, false);
+            var low = this._view.getUint32(this._position + 4, false);
+            bigInt = (BigInt(high) << BigInt(32)) | BigInt(low);
+        }
         this._position += 8;
         if(bString === true || bString === 1){
             return bigInt.toString();
@@ -602,11 +706,12 @@ Tars.BinBuffer.prototype.readInt64 = function(bString) {
         }
         return Number(bigInt);
     }
-    var H4 = this._buffer.readUInt32BE(this._position);
-    var L4 = this._buffer.readUInt32BE(this._position + 4);
+    var H4 = this._view.getUint32(this._position, false);
+    var L4 = this._view.getUint32(this._position + 4, false);
     this._position += 8;
     //字符串格式读出，支持int64精度
     if (bString === true || bString === 1) {
+        if (!Big) throw new Error("BigInt or big.js is required for string int64 values");
         if (H4 < BIT31) {
             return new Big(H4).times(BIT32).plus(L4).toString();
         } else {
@@ -623,49 +728,37 @@ Tars.BinBuffer.prototype.readInt64 = function(bString) {
 }
 
 Tars.BinBuffer.prototype.readFloat = function() {
+    var value = this._view.getFloat32(this._position, false);
     this._position += 4;
-    return this._buffer.readFloatBE(this._position - 4);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readDouble = function() {
+    var value = this._view.getFloat64(this._position, false);
     this._position += 8;
-    return this._buffer.readDoubleBE(this._position - 8);
+    return value;
 }
 
 Tars.BinBuffer.prototype.readString = function (byteLength, bRaw) {
-
-    var temp = createNodeBuffer(byteLength);
-    var ret;
-    if (bRaw === true || bRaw === 1) {
-        this._buffer.copy(temp, 0, this._position, this._position + byteLength);
-        this._position += byteLength;
-        return temp;
-    }
-
-    this._buffer.copy(temp, 0, this._position, this._position + byteLength);
+    var temp = this._buffer.subarray(this._position, this._position + byteLength);
     this._position += byteLength;
-    if(temp.length == 1)
-    {
-        if(temp[0] & 0x80)
-        {
-            ret = temp.toString("binary", 0, temp.length);
-        } else {
-            ret = temp.toString("utf8", 0, temp.length);
-        }
-    } else {
-        ret = temp.toString("utf8", 0, temp.length);
+    if (bRaw === true || bRaw === 1) {
+        return makeRawBytes(temp);
     }
-
-    return ret;
+    if (temp.length === 1 && (temp[0] & 0x80)) {
+        return NativeBuffer ? NativeBuffer.from(temp).toString("binary") : String.fromCharCode(temp[0]);
+    }
+    return decodeUtf8(temp);
 }
 
 Tars.BinBuffer.prototype.readBinBuffer = function (byteLength, bReuse) {
     if (bReuse === true) {
         var temp = new Tars.BinBuffer();
-        temp._buffer    = this._buffer.slice(this._position, this._position + byteLength);
+        temp._buffer    = this._buffer.subarray(this._position, this._position + byteLength);
         temp._length    = byteLength;
         temp._capacity  = byteLength;
         temp._position  = 0;
+        temp._syncView();
 
         return temp;
     }
@@ -677,13 +770,21 @@ Tars.BinBuffer.prototype.readBinBuffer = function (byteLength, bReuse) {
 }
 
 Tars.BinBuffer.prototype.toNodeBuffer = function () {
-    var temp = createNodeBuffer(this._length);
-    this._buffer.copy(temp, 0, 0, this._length);
-    return temp;
+    var bytes = this.toUint8Array();
+    return NativeBuffer ? NativeBuffer.from(bytes) : bytes;
 }
 
 Tars.BinBuffer.prototype.toNodeBufferUnSafe = function () {
+    var bytes = this._buffer.subarray(0, this._length);
+    return NativeBuffer ? NativeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes;
+}
+
+Tars.BinBuffer.prototype.toUint8Array = function () {
     return this._buffer.slice(0, this._length);
+}
+
+Tars.BinBuffer.prototype.toArrayBuffer = function () {
+    return this.toUint8Array().buffer;
 }
 
 Tars.BinBuffer.prototype.toObject = function () {
@@ -825,7 +926,7 @@ Tars.TarsOutputStream.prototype.writeString = function (tag, value, bRaw) {
         return ;
     }
 
-    var byteLength = Buffer.byteLength(value, "utf8");
+    var byteLength = byteLengthOf(value);
     if (byteLength > 255) {
         this._writeTo(tag, Tars.DataHelp.EN_STRING4);
         this._binBuffer.writeUInt32(byteLength);
@@ -1425,3 +1526,7 @@ Tars.Tup.prototype.readString   = function(name, DEFAULT_VALUE, bValue)         
 Tars.Tup.prototype.readStruct   = function(name, TYPE_T, DEFAULT_VALUE) { return this._attribute.readStruct(name, TYPE_T, DEFAULT_VALUE); }
 Tars.Tup.prototype.readList     = function(name, TYPE_T, DEFAULT_VALUE) { return this._attribute.readList(name, TYPE_T, DEFAULT_VALUE);   }
 Tars.Tup.prototype.readMap      = function(name, TYPE_T, DEFAULT_VALUE) { return this._attribute.readMap(name, TYPE_T, DEFAULT_VALUE);    }
+
+if (typeof module !== "object" && typeof globalThis !== "undefined") {
+    globalThis.TarsStream = Tars;
+}
